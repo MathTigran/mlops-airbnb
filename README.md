@@ -24,7 +24,6 @@ cp .env.example .env
 ## Разработка
 
 Части ДЗ добавляются через отдельные feature-ветки и Pull Request в main.
-Полные инструкции запуска и результаты проверки добавляются вместе с реализацией.
 
 ## Ноутбуки
 
@@ -64,3 +63,156 @@ docker compose up --build train
 `metrics.json` содержит размер выборок, seed, версию sklearn и SHA-256 данных.
 Без `--local-path` ошибка S3 прерывает обучение, чтобы не использовать незаметно
 устаревшую локальную копию. Ошибки разбора CSV никогда не скрываются fallback.
+
+## Полный запуск: обучение → API
+
+После настройки `.env` выполните:
+
+```bash
+docker compose up --build
+```
+
+Сначала `train` обучает модель и завершается с кодом 0. Только после этого
+`api` загружает `/models/model.pkl`: порядок задан через
+`depends_on: condition: service_completed_successfully`. API получает тот же
+volume только для чтения; S3-ключи ему не передаются. Обучения внутри API нет.
+
+В другом терминале:
+
+```bash
+curl --fail http://localhost:8000/health
+curl --fail http://localhost:8000/predict \
+  -H 'Content-Type: application/json' \
+  --data-binary @examples/request.json
+```
+
+Пример тела запроса:
+
+```json
+{
+  "instances": [{
+    "latitude": 51.51412,
+    "longitude": -0.17681,
+    "accommodates": 5,
+    "bathrooms": 1,
+    "bedrooms": 3,
+    "beds": 3,
+    "minimum_nights": 2,
+    "neighbourhood_cleansed": "Westminster",
+    "property_type": "Entire rental unit",
+    "room_type": "Entire home/apt"
+  }]
+}
+```
+
+Ответ проверенного Docker-запуска: `{"predictions":[249.65228131542545]}`.
+Прогноз соответствует исходной шкале `price`; валюта в схеме CSV не указана.
+Допускается от 1 до 1000 объектов. Обязательны `latitude`, `longitude`,
+`accommodates`; остальные признаки можно опустить или передать как `null`.
+Лишние поля, недопустимые координаты и отрицательные характеристики дают HTTP 422.
+Интерактивная документация: <http://localhost:8000/docs>.
+
+```bash
+# Фоновый запуск:
+docker compose up --build -d
+# Статус: train Exited (0), api healthy:
+docker compose ps -a
+docker compose logs train
+# Метрики и наличие артефакта в общем volume:
+docker compose exec api ls -lh /models
+docker compose exec api cat /models/metrics.json
+# Остановка с сохранением модели:
+docker compose down
+# Полный сброс, включая модель:
+docker compose down -v
+```
+
+API можно запустить без Docker после `python -m src.train`:
+
+```bash
+uvicorn src.api:app --host 127.0.0.1 --port 8000
+```
+
+При отсутствии `model.pkl` API завершает запуск с ошибкой. После переобучения
+уже работающий API нужно перезапустить, чтобы он загрузил новую модель:
+
+```bash
+docker compose run --rm train
+docker compose restart api
+```
+
+## Данные и качество
+
+Проверенный CSV: 5724 уникальных объявления, 13 столбцов, снимок 2026-03-21.
+Цель — `price`; `listing_id` и `snapshot_date` исключены. Числовые признаки:
+latitude, longitude, accommodates, bathrooms, bedrooms, beds, minimum_nights.
+Категории: neighbourhood_cleansed, property_type, room_type.
+В исходных данных пропущены 6 bathrooms, 7 bedrooms, 21 beds и 1 minimum_nights.
+
+Train/test: 4579/1145 строк, test_size=0.2, random_state=42. Некорректные цели
+(NaN, бесконечность, цена ≤ 0) удаляются с учётом количества в метриках;
+в проверенной выборке таких строк нет. Повторные listing_id вызывают ошибку:
+для нескольких снимков одного объявления потребуется групповое разделение.
+
+| Модель | MAE | RMSE | R² |
+|---|---:|---:|---:|
+| Медиана train | 133.75 | 324.77 | -0.0397 |
+| Pipeline, macOS | 80.26 | 268.70 | 0.2883 |
+| Pipeline, Docker Linux | 80.27 | 268.93 | 0.2871 |
+
+Метрики получены 06.12.2026. SHA-256 канонического CSV, прочитанного pandas:
+`ddbc25d403141ff042ea796cdda7074824d7587a1732212f06890b5fced66afd`.
+Версии основных зависимостей закреплены в requirements; оба образа используют
+один файл. Возможны небольшие различия между ОС/численными библиотеками.
+Проверка pickle выполняется с численным допуском, поскольку порядок
+многопоточного суммирования может менять последние разряды результата.
+
+MAE примерно на 40% ниже медианного baseline. Редкие цены до 23686 увеличивают
+RMSE, а log1p может занижать дорогие объекты. Это учебная модель: случайный holdout
+не доказывает качество на будущих датах или в других городах. Гиперпараметры
+фиксированы заранее; test не использовался для выбора модели.
+
+## Проверка ДЗ1
+
+Все три ноутбука выполнены с чистыми ядрами, результаты сохранены в Git.
+Дополнительная локальная проверка использует артефакты после запуска ноутбуков:
+
+```bash
+python -m scripts.check_homework
+```
+
+Проверяются совпадение прогнозов после pickle, API через TestClient, обработка
+пропусков и новых категорий, некорректные запросы, отсутствие модели при старте,
+fallback S3 и сохранение ошибок CSV. Эта проверка не обращается к S3 и не обучает
+модель. Для воспроизведения нужны `data/train.csv` из `01_read_data.ipynb` и
+`artifacts/model.pkl` из `02_pipeline.ipynb` или `python -m src.train`.
+
+Сквозной запуск `docker compose up --build -d` проверен: train — Exited (0),
+API — healthy, реальный POST /predict возвращает HTTP 200 и числовой прогноз.
+
+## Структура и соответствие заданию
+
+| Требование ДЗ1 | Файлы / результат |
+|---|---|
+| Репозиторий, README, секреты, PR — 5 баллов | README.md, .gitignore, .env.example, отдельные feature-ветки |
+| Обучение — 5 баллов | 01_training.ipynb, src/data.py; S3, split, преобразования, метрики |
+| Pipeline — 10 баллов | 02_pipeline.ipynb, src/model.py; ColumnTransformer, pickle, predict без fit |
+| Docker Batch — 10 баллов | src/train.py, Dockerfile.train, compose.yaml: train и model_data |
+| Docker API — 10 баллов | src/api.py, Dockerfile.api, compose.yaml: api и depends_on |
+
+Дополнительно: `01_read_data.ipynb` — выполненный шаблон семинара;
+`examples/request.json` — готовый запрос;
+`scripts/run_notebooks.py` — последовательное выполнение ноутбуков;
+`scripts/check_homework.py` — проверки ДЗ1;
+`requirements-dev.txt` — зависимости ноутбуков и проверки.
+
+История частей: [обучение №1](https://github.com/MathTigran/mlops-airbnb/pull/1),
+[Pipeline №2](https://github.com/MathTigran/mlops-airbnb/pull/2),
+[Docker Batch №3](https://github.com/MathTigran/mlops-airbnb/pull/3),
+[Docker API №4](https://github.com/MathTigran/mlops-airbnb/pull/4).
+Каждая часть разработана в отдельной ветке от актуального main и добавлена через PR.
+
+Для сдачи ДЗ1 отправляется ссылка на репозиторий. Приватному репозиторию нужно
+предоставить доступ преподавателю либо сделать его публичным. Проверяющему также
+нужны учебные S3-ключи; вручную скачивать данные не требуется. model.pkl создаётся
+при запуске и не хранится в Git. ДЗ2 (MLflow, pytest, CI, Streamlit) в этот этап не входит.
