@@ -1,0 +1,16 @@
+{
+  "instances": [
+    {
+      "latitude": 51.51412,
+      "longitude": -0.17681,
+      "accommodates": 5,
+      "bathrooms": 1,
+      "bedrooms": 3,
+      "beds": 3,
+      "minimum_nights": 2,
+      "neighbourhood_cleansed": "Westminster",
+      "property_type": "Entire rental unit",
+      "room_type": "Entire home/apt"
+    }
+  ]
+}
