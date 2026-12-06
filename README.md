@@ -25,3 +25,25 @@ cp .env.example .env
 
 Части ДЗ добавляются через отдельные feature-ветки и Pull Request в main.
 Полные инструкции запуска и результаты проверки добавляются вместе с реализацией.
+
+## Ноутбуки
+
+Откройте `.ipynb` в VS Code с расширением Jupyter и выберите `.venv/bin/python`.
+Выполняйте ячейки сверху вниз; каждый ноутбук сам читает данные из S3.
+
+- `01_read_data.ipynb` — чтение S3, создание `data/train.csv` и проверка fallback.
+- `01_training.ipynb` — анализ пропусков, train/test, преобразования, модель и baseline.
+- `02_pipeline.ipynb` — единый Pipeline, сохранение и загрузка `artifacts/model.pkl`.
+
+Без редактора ноутбуки можно выполнить с чистыми ядрами:
+
+```bash
+python scripts/run_notebooks.py 01_read_data.ipynb 01_training.ipynb 02_pipeline.ipynb
+```
+
+Внутри Pipeline используется ColumnTransformer: медиана для числовых пропусков,
+мода и OneHotEncoder для категорий. Неизвестные категории допустимы.
+Модель — RandomForestRegressor с 200 деревьями, min_samples_leaf=2,
+max_features=0.8 и seed=42, обёрнутый в TransformedTargetRegressor(log1p/expm1).
+Возвращаемый прогноз — в исходной шкале цены. Масштабирование деревьям не нужно.
+Обучаемые преобразования fit выполняют только на train.
