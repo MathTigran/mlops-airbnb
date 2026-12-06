@@ -47,3 +47,20 @@ python scripts/run_notebooks.py 01_read_data.ipynb 01_training.ipynb 02_pipeline
 max_features=0.8 и seed=42, обёрнутый в TransformedTargetRegressor(log1p/expm1).
 Возвращаемый прогноз — в исходной шкале цены. Масштабирование деревьям не нужно.
 Обучаемые преобразования fit выполняют только на train.
+
+## Batch-обучение
+
+```bash
+python -m src.train
+# Необязательная резервная копия при сбое S3:
+python -m src.train --local-path data/train.csv
+# Только контейнер обучения:
+docker compose up --build train
+```
+
+Скрипт читает S3, делит данные 80/20, обучает Pipeline, выводит MAE/RMSE/R²
+модели и медианного baseline, записывает `model.pkl` и `metrics.json`.
+Локально артефакты лежат в `artifacts/`; в Docker — в `/models` общего named volume.
+`metrics.json` содержит размер выборок, seed, версию sklearn и SHA-256 данных.
+Без `--local-path` ошибка S3 прерывает обучение, чтобы не использовать незаметно
+устаревшую локальную копию. Ошибки разбора CSV никогда не скрываются fallback.
