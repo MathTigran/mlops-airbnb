@@ -250,3 +250,13 @@ pytest
 Проверяются чтение CSV и fallback, подготовка и разделение данных, пропуски и
 неизвестные категории, число прогнозов, pickle round-trip и POST /predict через
 FastAPI TestClient. Загрузка Pipeline и работа API проверяются с запрещённым fit.
+
+## ДЗ2: GitHub Actions
+
+[![Tests](https://github.com/MathTigran/mlops-airbnb/actions/workflows/tests.yml/badge.svg)](https://github.com/MathTigran/mlops-airbnb/actions/workflows/tests.yml)
+
+`.github/workflows/tests.yml` запускается при каждом `push` и `pull_request`.
+В чистом Ubuntu-окружении устанавливаются Python 3.14 и `requirements-test.txt`,
+затем выполняются `pip check` и `pytest`. S3-секреты, Docker, MLflow-сервер,
+полное обучение и скачивание учебного датасета не требуются.
+Результаты доступны во вкладке [Actions](https://github.com/MathTigran/mlops-airbnb/actions/workflows/tests.yml).
