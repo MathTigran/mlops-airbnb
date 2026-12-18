@@ -13,3 +13,5 @@ artifacts/
 *.pkl
 .DS_Store
 01_read_data (1).ipynb
+mlruns/
+mlflow.db*
